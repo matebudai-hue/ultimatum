@@ -377,6 +377,18 @@ input#amount{-webkit-appearance:none;border-radius:0}
 @media(max-width:440px){.partner b{letter-spacing:-.03em}.partner span{white-space:nowrap}}
 @media(max-width:475px){.editing:has(#amount.long) #amount{font-size:6.25vw}}
 @media(max-width:340px){.playing .tools{gap:1px}.report .score span{font-size:.87rem}.report .score strong{font-size:1.41rem}}
+.waiting{text-align:center}
+.waiting .wait-coins{display:flex;align-items:center;justify-content:center;gap:14px;margin:42px 0 23px}
+.waiting .wait-coins svg{width:clamp(42px,5.5vw,63px);height:auto}
+.waiting h2{margin-bottom:10px}
+.waiting p{color:#535149;margin-bottom:32px}
+.waiting .total{margin:0}
+@media(prefers-reduced-motion:no-preference){
+ .wait-coins svg{animation:wait-bounce 1.15s ease-in-out infinite}
+ .wait-coins svg:nth-child(2){animation-delay:.15s}
+ .wait-coins svg:nth-child(3){animation-delay:.3s}
+ @keyframes wait-bounce{0%,55%,100%{transform:translateY(0)}27%{transform:translateY(-13px) rotate(12deg)}}
+}
 </style>
 </head>
 <body>
@@ -684,11 +696,18 @@ $('#help').onclick=()=>openModal('Játékszabályok',
   names.map((name,i)=>'<h3>'+motif(i)+name+'</h3><p>'+rules[i]+'</p>').join('')+
   '<p>Egész kreditekkel számolunk. Ha osztáskor marad két kredit, a rögzített sorrend első két játékosa egyet-egyet kap. Az első helyen te állsz, utána Piros, Kék és Sárga következik.</p><p>A játék nem ment adatokat. Frissítéskor újra a kezdőlapra kerülsz. A fejlécben az egyenlegedre koppintva megnézheted az eddigi eredményeidet.</p>');
 let match=null;
+let pending=null;
+function cancelPending(){
+  if(pending) clearTimeout(pending.timer);
+  pending=null;
+}
 $('.brand').onclick=()=>{
+  cancelPending();
   match=null;
   render();
 };
 function begin() {
+  cancelPending();
   let seed=testSeed;
   if(seed===null) seed=window.crypto && crypto.getRandomValues ?
     crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random()*4294967296);
@@ -766,8 +785,45 @@ function render() {
   window.scrollTo(0,0);
   stage.focus({preventScroll:true});
 }
+function showWait(r,amount){
+  const pool=r.step>=POOL_START, offer=r.step===0;
+  const who=partners[r.partner];
+  const title=pool ? (r.minimum?'Összejön a minimum?':'Mennyi gyűlik össze?') :
+    offer ? 'Elfogadja '+who+' az ajánlatodat?' : 'Mennyit ad vissza '+who+'?';
+  const message=pool ? 'A többiek befizetései is titkosak. Mindjárt kiderül, mennyi jut neked a kasszából.' :
+    offer ? 'Ha a partnered elfogadja az ajánlatodat, '+money(FUND-amount)+' marad nálad. Vétó esetén mindketten nullát kaptok.' :
+    'A bank megháromszorozta a küldött összeget. Így '+money(3*amount)+' került a partneredhez.';
+  $('.brief p').innerHTML=message;
+  const secret=$('.brief .secret');
+  if(secret) secret.remove();
+  const board=$('.board');
+  board.setAttribute('aria-label','Várakozás az eredményre');
+  board.innerHTML='<div class="waiting" role="status" aria-atomic="true">'+
+    '<div class="kicker">'+(pool?'Befizetés rögzítve':offer?'Ajánlat elküldve':'Összeg elküldve')+'</div>'+
+    '<div class="wait-coins" aria-hidden="true">'+coin+coin+coin+'</div>'+
+    '<h2>'+title+'</h2><p>'+(pool?'A kassza összesítése folyamatban…':'A partnered mérlegel…')+'</p>'+
+    '<div class="total"><span>'+(pool?'Befizetésed':offer?'Ajánlatod':'Elküldtél')+'</span><b>'+money(amount)+'</b></div></div>';
+  stage.focus({preventScroll:true});
+  board.scrollIntoView({block:'nearest'});
+}
 function decide(r,choice){
-  if(match && match.decide(r,choice)) render();
+  if(!match || pending || match.round!==r || match.phase!=='choice') return;
+  if(r.step!==0 && r.step!==4 && r.step<POOL_START){
+    if(match.decide(r,choice)) render();
+    return;
+  }
+  if(!valid(choice,r.max)) return;
+  // Az időzítés külön véletlensort használ, így nem befolyásolja a játékot.
+  const draw=randomStream(match.seed ^ Math.imul(r.step+1,0x9e3779b1));
+  const delay=3000+Math.floor(draw()*2001);
+  const wait={};
+  pending=wait;
+  wait.timer=setTimeout(()=>{
+    if(pending!==wait) return;
+    pending=null;
+    if(match && match.decide(r,choice)) render();
+  },delay);
+  showWait(r,choice);
 }
 function accept(r) {
   $('.board').innerHTML='<h2>'+prompts[1]+'</h2><div class="large"><small>Neked ajánlott összeg</small>'+money(r.incoming)+'</div>'+
