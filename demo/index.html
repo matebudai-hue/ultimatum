@@ -460,6 +460,10 @@ const PAIRS = [
   [[0, 3], [2, 1]], [[1, 0], [3, 2]],
   [[0, 2], [1, 3]], [[3, 0], [2, 1]]
 ];
+const POOL_START = PAIRS.length;
+const POOL_ROUNDS = 4;
+const LAST_STEP = POOL_START + POOL_ROUNDS - 1;
+const poolNumber = step => step - POOL_START + 1;
 const sum = list => list.reduce((s,n) => s+n, 0);
 const limit = (n,high=1) => Math.min(high,Math.max(0,n));
 const valid = (n,high) => Number.isSafeInteger(n) && n >= 0 && n <= high;
@@ -536,9 +540,9 @@ function botMove(profile, game, memory, noise, incoming) {
   // Visszaadható a teljes háromszoros összeg, a kis küldéseknél is.
   return limit(Math.round(3*incoming*ratio),3*incoming);
 }
-function planPool(wallets, players, history, previous, noise) {
+function planPool(wallets, players, history, previous, noise, finalRound) {
   const wealth=sum(wallets);
-  const minimum=previous ? Math.max(1,Math.floor(wealth/2000)*1000) : 0;
+  const minimum=finalRound ? Math.max(1,Math.floor(wealth/2000)*1000) : 0;
   const locked = players.slice(1).map(({fair:f,risk:r,reciprocity:v},j)=>{
     const i=j+1;
     const memory=sum(wallets.map((_,k)=>recall(history,i,k)))/3;
@@ -547,8 +551,12 @@ function planPool(wallets, players, history, previous, noise) {
       // A sikeres előző kör közös összegéből és a saját tétből következtet.
       const prior=sum(previous.before)-previous.before[i];
       const observed=(previous.total-previous.deposits[i])/Math.max(1,prior);
-      const target=minimum/wealth;
-      ratio=.50*ratio+.50*target+.34*(r-.44)+v*.53*(observed-target);
+      if (finalRound) {
+        const target=minimum/wealth;
+        ratio=.50*ratio+.50*target+.34*(r-.44)+v*.53*(observed-target);
+      } else {
+        ratio+=v*.35*(observed-ratio);
+      }
     }
     return rounded(wallets[i]*ratio,wallets[i]);
   });
@@ -559,7 +567,7 @@ class Match {
     this.seed=seed>>>0;
     const rand=randomStream(this.seed);
     this.players=createProfiles(rand);
-    this.noise=Array.from({length:8},()=>Array.from({length:4},()=>rand()*2-1));
+    this.noise=Array.from({length:LAST_STEP+1},()=>Array.from({length:4},()=>rand()*2-1));
     this.wallets=[0,0,0,0];
     this.log=[];
     this.pairHistory=[];
@@ -573,15 +581,16 @@ class Match {
   }
   prepare() {
     const step=this.step;
-    this.round={step,game:Math.floor(step/2)};
-    if(step===8){this.phase='report';return;}
+    this.round={step,game:step<POOL_START ? Math.floor(step/2) : 3};
+    if(step>LAST_STEP){this.phase='report';return;}
     this.phase='choice';
-    if(step<6) {
+    if(step<POOL_START) {
       const [a,b]=PAIRS[step][0];
       const incoming=a!==0 ? this.move(a,b) : undefined;
       Object.assign(this.round,{partner:a||b,incoming,max:step===5 ? 3*incoming : FUND});
     } else {
-      const plan=planPool(this.wallets,this.players,this.pairHistory,this.log[6],this.noise[step]);
+      const previous=step>POOL_START ? this.log[step-1] : null;
+      const plan=planPool(this.wallets,this.players,this.pairHistory,previous,this.noise[step],step===LAST_STEP);
       Object.assign(this.round,{max:this.wallets[0],...plan});
     }
     Object.freeze(this.round);
@@ -594,7 +603,7 @@ class Match {
       return false;
     const before=this.wallets.slice();
     let result;
-    if(step<6){
+    if(step<POOL_START){
       const after=before.slice();
       const pairs=PAIRS[step].map(([a,b])=>{
         const amount=a===0 ? choice : b===0 ? incoming : this.move(a,b);
@@ -628,7 +637,8 @@ const fixed=new URLSearchParams(location.search).get('seed');
 const testSeed=fixed!==null && /^\d{1,10}$/.test(fixed) && valid(+fixed,4294967295) ? +fixed : null;
 const names=['Ultimátum','Diktátor','Bizalomjáték','Közös kassza'];
 const partners=['Te','Piros','Kék','Sárga'];
-const roles=['Felajánló','Fogadó','Elosztó','Fogadó','Küldő','Fogadó','Minimum nélkül','Minimumkassza'];
+const roles=['Felajánló','Fogadó','Elosztó','Fogadó','Küldő','Fogadó'];
+const roleFor = r => r.step<POOL_START ? roles[r.step] : r.minimum ? 'Minimumkassza' : 'Minimum nélkül';
 const colors=['#e6452c','#e9ad13','#235cae','#187262'];
 const shapes=[
   '<path fill="#e6452c" d="M22 1a21 21 0 0 0 0 42Z"/><path d="M26 6a16 16 0 0 1 0 32Z"/>',
@@ -656,7 +666,7 @@ const rules=[
   'Egyetlen ajánlatot tehetsz. Ha a fogadó elfogadja, a megbeszélt arányban osztoztok. Vétó esetén mindketten 0 kreditet kaptok.',
   'Az elosztó szabadon dönt. A fogadó pontosan annyit kap, amennyit neki adnak. Nincs vétójog.',
   'A bank megháromszorozza, amit a küldő átad. A fogadó ebből bármekkora összeget visszaadhat, akár nullát is. A küldő megtartja az el nem küldött részt és a visszakapott összeget.',
-  'A megszerzett vagyonoddal indulsz. Ugyanaz a négy játékos dönt titokban, két körön át. Az elsőben a bank a teljes befizetést megduplázza, majd egyenlően osztja szét a négy játékos között. Az is részesül belőle, aki nem fizetett be. A második körben ez csak a kijelzett minimum elérésekor történik meg. Ha nem éritek el, a befizetések elvesznek. A félretett vagyonod mindig megmarad.'
+  'A megszerzett vagyonoddal indulsz. Ugyanaz a négy játékos dönt titokban, négy körön át. Az első három körben nincs minimum. A negyedikben csak akkor jár visszaosztás, ha a befizetésekkel eléritek a kijelzett minimumot. Sikeres körben a bank a teljes befizetést megduplázza, majd egyenlően osztja szét a négy játékos között. Az is részesül belőle, aki nem fizetett be. Ha a negyedik körben nem éritek el a minimumot, a befizetések elvesznek. A félretett vagyonod mindig megmarad.'
 ];
 function openModal(title,html) {
   $('#modal-heading').textContent=title;
@@ -705,8 +715,14 @@ function companion(r) {
   return '<div class="partner"><div>'+(pool?[1,2,3].map(avatar).join(''):avatar(r.partner))+'</div>'+
     '<span><b>'+(pool?'Piros, Kék és Sárga':partners[r.partner])+'</b>'+(pool?'3 szimulált játékos':'Szimulált partner')+'</span></div>';
 }
-const prompts=['Mennyit ajánlasz fel?','Elfogadod az ajánlatot?','Mennyit adsz át?','','Mennyit küldesz?','Mennyit adsz vissza?','Mennyit teszel be?','Mennyit teszel be?'];
+const prompts=['Mennyit ajánlasz fel?','Elfogadod az ajánlatot?','Mennyit adsz át?','','Mennyit küldesz?','Mennyit adsz vissza?'];
 function explain(r) {
+  if(r.step>=POOL_START) {
+    if(r.minimum) return 'Elérkeztetek a negyedik, utolsó körhöz. Ha eléritek a minimumot, a bank dupláz és egyenlően oszt. Ha nem, a befizetések elvesznek. A többi kredit megmarad.';
+    const intro=r.step===POOL_START ? 'Négy körön át együtt játszotok. Az első háromban nincs minimum.' :
+      'Az előző kör végén megmaradt vagyonodból fizethetsz be.';
+    return intro+' A bank megduplázza a kasszát, majd négyfelé osztja. Aki semmit sem ad, az is ugyanannyit kap.';
+  }
   const who=partners[r.partner];
   return [
     'Ossz el <b>100 000 kreditet</b> kettőtök között. Egyetlen ajánlatot tehetsz. Ha a partnered vétózik, mindketten nullát kaptok.',
@@ -714,9 +730,7 @@ function explain(r) {
     'Ismét <b>100 000 kreditből</b> gazdálkodsz. Most egyedül te döntesz az elosztásról. A partnered nem vétózhat.',
     'A partnered osztotta el a 100 000 kreditet. Fogadóként most nincs vétójogod.',
     'A kereted <b>100 000 kredit</b>. A bank megháromszorozza, amit küldesz. A partnered dönti el, mennyit ad vissza. Akár az egészet megtarthatja.',
-    who+' <b>'+money(r.incoming)+'</b>et küldött. A bank megháromszorozta. Amit ebből nem adsz vissza, az a tiéd.',
-    'Az eddigi vagyonodból fizethetsz be. A bank megduplázza a kasszát, majd négyfelé osztja. Aki semmit sem ad, az is ugyanannyit kap.',
-    'Ugyanaz a négyes játszik. Ha eléritek a minimumot, a bank dupláz és egyenlően oszt. Ha nem, a befizetések elvesznek. A többi kredit megmarad.'
+    who+' <b>'+money(r.incoming)+'</b>et küldött. A bank megháromszorozta. Amit ebből nem adsz vissza, az a tiéd.'
   ][r.step];
 }
 function threshold(r){
@@ -739,11 +753,11 @@ function render() {
     ledger.setAttribute('aria-label','Kreditnapló, egyenleged '+money(match.wallets[0]));
     stage.style.setProperty('--stageColor',colors[g]);
     stage.innerHTML=rail(g)+'<div class="playarea"><section class="brief">'+
-      '<div class="kicker">'+(g+1)+'. játék · '+(i%2+1)+'. kör · '+roles[i]+'</div>'+
+      '<div class="kicker">'+(g+1)+'. játék · '+(i<POOL_START?i%2+1:poolNumber(i))+'. kör · '+roleFor(r)+'</div>'+
       '<h1>'+names[g]+'</h1>'+companion(r)+
       (!result||i===3?'<p>'+explain(r)+'</p>':'<p>'+narrate(event)+'</p>')+
-      (i===7&&!result?threshold(r):'')+
-      (i>=6&&!result?'<p class="secret">Egymás befizetését nem látjátok.</p>':'')+
+      (r.minimum>0&&!result?threshold(r):'')+
+      (i>=POOL_START&&!result?'<p class="secret">Egymás befizetését nem látjátok.</p>':'')+
       '</section><section class="board" aria-label="'+(result?'Eredmény':'Döntés')+'"></section></div>';
     if(result) outcome(r,event);
     else if(i===1) accept(r);
@@ -765,10 +779,10 @@ function accept(r) {
 function editor(r) {
   const {step:i,max}=r;
   const label=i===0?'Ajánlat':i===2?'Átadás':i===4?'Küldés':i===5?'Visszaadás':'Befizetés';
-  const bottom=i===0?'Elfogadáskor nálad marad':i===4?'Küldés után nálad marad':i>=6?'Befizetés után nálad marad':'Nálad marad';
+  const bottom=i===0?'Elfogadáskor nálad marad':i===4?'Küldés után nálad marad':i>=POOL_START?'Befizetés után nálad marad':'Nálad marad';
   const disabled=max===0?' disabled':'';
-  const html='<h2>'+prompts[i]+'</h2>'+
-    (i===5?row('Megháromszorozva',money(max),'triple'):i>=6?row('Saját vagyonod',money(max),'fund'):'')+
+  const html='<h2>'+(i>=POOL_START?'Mennyit teszel be?':prompts[i])+'</h2>'+
+    (i===5?row('Megháromszorozva',money(max),'triple'):i>=POOL_START?row('Saját vagyonod',money(max),'fund'):'')+
     '<div class="editing"><button type="button" class="adjust" aria-label="Ezer kredittel kevesebb" id="minus">−</button>'+
     '<label><input id="amount" type="text" inputmode="numeric" pattern="[0-9 ]*" autocomplete="off" aria-label="'+label+' kreditben" maxlength="11" enterkeyhint="done"'+disabled+'><span>kredit</span></label>'+
     '<button type="button" class="adjust" aria-label="Ezer kredittel több" id="plus">+</button></div>'+
@@ -776,7 +790,7 @@ function editor(r) {
     '<input aria-label="'+label+' csúszkája" id="slider" type="range" min="0" max="'+max+'" step="1"'+disabled+'>'+
     '<div class="presets">'+[0,25,50,75,100].map(n=>'<button data-pct="'+n+'"'+disabled+'>'+n+'%</button>').join('')+'</div>'+
     '<div id="effects" aria-live="polite"></div>'+
-    cta(['Ajánlat elküldése','','Elosztás véglegesítése','','Küldés véglegesítése','Visszaadás véglegesítése','Befizetés véglegesítése','Befizetés véglegesítése'][i]);
+    cta(i>=POOL_START?'Befizetés véglegesítése':['Ajánlat elküldése','','Elosztás véglegesítése','','Küldés véglegesítése','Visszaadás véglegesítése'][i]);
   $('.board').innerHTML=html;
   const field=$('#amount'), slider=$('#slider'), submit=$('#primary'), error=$('#error');
   const presets=Array.from(document.querySelectorAll('[data-pct]'));
@@ -828,13 +842,16 @@ function narrate(e) {
   }
 }
 function outcome(r,e) {
-  const i=e.step, pool=i>=6;
+  const i=e.step, pool=i>=POOL_START;
   const titles=[e.response?'Elfogadták az ajánlatod':'A partnered vétózott',e.response?'Elfogadtad az ajánlatot':'Vétóztál',
-   'Így osztottad el','Ennyit kaptál','A partnered döntött','Ennyit adtál vissza','A kassza megduplázódott',e.success?'Elértétek a minimumot':'Nem lett meg a minimum'];
-  const next=['Szerepcsere','Tovább a Diktátorhoz','Szerepcsere','Tovább a Bizalomjátékhoz','Szerepcsere','Tovább a Közös kasszához','Tovább a minimumkörre','Egyéni riport megnyitása'];
+   'Így osztottad el','Ennyit kaptál','A partnered döntött','Ennyit adtál vissza'];
+  const heading=pool ? (!e.minimum?'A kassza megduplázódott':e.success?'Elértétek a minimumot':'Nem lett meg a minimum') : titles[i];
+  const next=['Szerepcsere','Tovább a Diktátorhoz','Szerepcsere','Tovább a Bizalomjátékhoz','Szerepcsere','Tovább a Közös kasszához'];
+  const action=!pool ? next[i] : i===LAST_STEP ? 'Egyéni riport megnyitása' :
+    i===LAST_STEP-1 ? 'Tovább a minimumkörre' : 'Tovább a '+poolNumber(i+1)+'. körre';
   let detail='';
   if(pool){
-    if(i===7) detail+=row('Közös minimum',num(e.minimum));
+    if(e.minimum) detail+=row('Közös minimum',num(e.minimum));
     if(e.success) detail+=row('Teljes befizetés',num(e.total))+row('Duplázás után',num(e.bank));
     detail+=row('Kör eleji vagyonod',num(e.before[0]),'subtotal')+
       row('Befizetésed',change(-e.choice))+row('Részed a kasszából',change(e.payouts[0]))+
@@ -846,15 +863,15 @@ function outcome(r,e) {
     if(i<4)detail+=row('A partner része',num(e.gains[(i+1)%2]));
     detail+=row('Saját jóváírásod',change(e.delta),'emphasis');
   }
-  $('.board').innerHTML='<div class="kicker">A kör eredménye</div><h2>'+titles[i]+'</h2><div class="detail">'+detail+'</div>'+
-    '<div class="total"><span>'+(i===5?'Ezzel indulsz a kasszában':i===7?'Végső egyenleged':'Vagyonod')+'</span><b>'+money(e.after[0])+'</b></div>'+
-    cta(next[i],(i===0||i===2||i===4)?repeat:'');
+  $('.board').innerHTML='<div class="kicker">A kör eredménye</div><h2>'+heading+'</h2><div class="detail">'+detail+'</div>'+
+    '<div class="total"><span>'+(i===5?'Ezzel indulsz a kasszában':i===LAST_STEP?'Végső egyenleged':'Vagyonod')+'</span><b>'+money(e.after[0])+'</b></div>'+
+    cta(action,(i===0||i===2||i===4)?repeat:'');
   $('#primary').onclick=()=>{if(match && match.next(r))render();};
 }
 function ledgerHTML() {
   if(!match.log.length)return '<p>Még nincs lezárt köröd. Az első döntés után itt látod a jóváírásaidat.</p>';
-  return match.log.map(e=>'<article><h3>'+motif(e.game)+names[e.game]+' · '+roles[e.step]+'</h3><p>'+
-    narrate(e)+'</p>'+(e.step>=6?row('Saját befizetés',num(e.choice))+row('Visszaosztás',num(e.payouts[0])):'')+
+  return match.log.map(e=>'<article><h3>'+motif(e.game)+names[e.game]+' · '+(e.step>=POOL_START?poolNumber(e.step)+'. kör':roleFor(e))+'</h3><p>'+
+    narrate(e)+'</p>'+(e.step>=POOL_START?row('Saját befizetés',num(e.choice))+row('Visszaosztás',num(e.payouts[0])):'')+
     row('Változás',change(e.delta))+row('Vagyonod a kör végén',money(e.after[0]),'emphasis')+'</article>').join('');
 }
 $('#ledger').onclick=()=>openModal('Kreditnapló',ledgerHTML()+
@@ -875,12 +892,12 @@ function reportPage() {
     ['Ajánlatod '+num(l[0].amount)+' · '+fate(l[0]),'Neked ajánlottak '+num(l[1].amount)+' · '+fate(l[1])],
     ['Átadtál '+num(l[2].amount)+', kaptál '+num(l[3].amount)+' kreditet.'],
     ['Küldtél '+num(l[4].amount)+', visszakaptál '+num(l[4].response)+'.','Hozzád került '+num(3*l[5].amount)+', visszaadtál '+num(l[5].response)+'.'],
-    ['1. kör · '+poolLine(l[6]),'2. kör · '+poolLine(l[7]),l[7].success?'Elértétek a minimumot.':'Nem értétek el a minimumot.']
+    [...l.slice(POOL_START).map(e=>poolNumber(e.step)+'. kör · '+poolLine(e)),l[LAST_STEP].success?'Elértétek a minimumot.':'Nem értétek el a minimumot.']
   ];
   const entries=lines.map((pair,i)=>{
-    const delta=l[2*i].delta+l[2*i+1].delta;
+    const delta=sum(l.filter(e=>e.game===i).map(e=>e.delta));
     return '<div class="recap">'+motif(i)+'<div><h3>'+names[i]+'<b>'+change(delta)+'</b></h3><p>'+pair.join('<br>')+'</p></div></div>'+
-      (i===2?row('A kassza nyitóegyenlege',num(l[6].before[0]),'opening'):'');
+      (i===2?row('A kassza nyitóegyenlege',num(l[POOL_START].before[0]),'opening'):'');
   }).join('');
   stage.innerHTML='<div class="report"><section><div class="kicker">Mind a négy játék lezárult</div>'+
     '<h1>Egyéni riport</h1><div class="score"><span>Végső egyenleged</span><strong>'+num(match.wallets[0])+' <em>kredit</em></strong></div>'+
