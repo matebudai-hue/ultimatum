@@ -381,7 +381,7 @@ input#amount{-webkit-appearance:none;border-radius:0}
 </head>
 <body>
 <div class="sheet">
-<header><div class="brand"><svg viewBox="0 0 56 34" aria-hidden="true"><circle cx="16" cy="17" r="16" fill="#e6452c"/><path d="M22 33V1H54Z" fill="#191a17"/><path d="M31 33H54V10Z" fill="#2459a6"/></svg>Kreditjáték</div>
+<header><button type="button" class="brand" aria-label="Kreditjáték – vissza a főoldalra" title="Vissza a főoldalra"><svg viewBox="0 0 56 34" aria-hidden="true"><circle cx="16" cy="17" r="16" fill="#e6452c"/><path d="M22 33V1H54Z" fill="#191a17"/><path d="M31 33H54V10Z" fill="#2459a6"/></svg>Kreditjáték</button>
 <div class="tools"><button id="ledger" class="link" hidden></button><button class="link" id="help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14.5M12 16v2"/></svg><span>Játékszabályok</span></button></div></header>
 <main id="stage" tabindex="-1"></main>
 <noscript>A játékhoz engedélyezd a JavaScript használatát a böngésződben.</noscript>
@@ -674,6 +674,10 @@ $('#help').onclick=()=>openModal('Játékszabályok',
   names.map((name,i)=>'<h3>'+motif(i)+name+'</h3><p>'+rules[i]+'</p>').join('')+
   '<p>Egész kreditekkel számolunk. Ha osztáskor marad két kredit, a rögzített sorrend első két játékosa egyet-egyet kap. Az első helyen te állsz, utána Piros, Kék és Sárga következik.</p><p>A játék nem ment adatokat. Frissítéskor újra a kezdőlapra kerülsz. A fejlécben az egyenlegedre koppintva megnézheted az eddigi eredményeidet.</p>');
 let match=null;
+$('.brand').onclick=()=>{
+  match=null;
+  render();
+};
 function begin() {
   let seed=testSeed;
   if(seed===null) seed=window.crypto && crypto.getRandomValues ?
