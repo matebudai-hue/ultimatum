@@ -23,7 +23,8 @@ A központban a tréningprogramok, a személyes játékok, a fejlesztési válto
 | Omotenashi | `ultimatum`, `main`, `omotenashi/` | https://matebudai-hue.github.io/ultimatum/omotenashi/ |
 | Mátra – alapjáték | `matra-hardtrail`, `main`, `matra-v11.html` | https://matebudai-hue.github.io/matra-hardtrail/ |
 | Skorpió | `skorpio`, `main` | https://matebudai-hue.github.io/skorpio/ |
-| Kávézószimulátor (demó) | `kaveszimulator` | https://matebudai-hue.github.io/kaveszimulator/ |
+| Kávézószimulátor | `kaveszimulator` | https://matebudai-hue.github.io/kaveszimulator/ |
+| Alapítók | `founders`, `main`, `docs/` | https://matebudai-hue.github.io/founders/?tr |
 | Matek-sziget | `ultimatum`, `main`, `matek/` | https://matebudai-hue.github.io/ultimatum/matek/ |
 | Autós Bajnokok Ligája | `ultimatum`, `autos-bajnokok-ligaja` ág, `games/autos-bajnokok-ligaja/` | https://autos-bajnokok-ligaja.mbudai.chatgpt.site |
 
