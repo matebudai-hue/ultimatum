@@ -45,7 +45,7 @@ A korábbi Explorer felületek továbbra is elérhetők: [eredeti Kikötő](http
 
 ## Közvetlen segédoldalak
 
-- Kávézószimulátor, szobakód nélküli közvetlen játék: https://matebudai-hue.github.io/kaveszimulator/jatek.html
+- Kávézószimulátor, szobakód nélküli közvetlen játék: https://matebudai-hue.github.io/ultimatum/kozpont/kavejatek.html
 
 - Toyota megfigyelés és minősítés, admin: https://matebudai-hue.github.io/minosito/#admin
 - Omotenashi-kvíz: https://matebudai-hue.github.io/ultimatum/omotenashi/kviz.html

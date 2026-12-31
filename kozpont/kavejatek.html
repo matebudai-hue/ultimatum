@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <base href="https://matebudai-hue.github.io/kaveszimulator/">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fffdf8">
+  <meta name="description" content="Kávézószimulátor – kérdezéstechnikai tréninggyakorlat.">
+  <link rel="icon" href="data:,">
+  <link rel="preload" as="image" href="assets/kavehazi-pult.webp" fetchpriority="high">
+  <link rel="stylesheet" href="presszo.css?v=kozoslap">
+  <title>Kávézószimulátor · Közvetlen játék</title>
+</head>
+<body>
+  <main>
+    <section id="home" class="foyer" aria-labelledby="home-title">
+      <div class="poster">
+        <h1 id="home-title" class="visually-hidden" tabindex="-1">Kávézószimulátor. Válassz szerepet!</h1>
+        <img id="poster-art" src="assets/kavehazi-pult.webp" width="973" height="1616" alt="" fetchpriority="high">
+        <span class="poster-steam vapour" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="jug-glint" aria-hidden="true"></span>
+        <button class="role role-request" type="button" data-role="0"><span>Vendég</span></button>
+        <button class="role role-give" type="button" data-role="1"><span>Barista</span></button>
+        <button class="role role-listen" type="button" data-role="2"><span>Megfigyelő</span></button>
+      </div>
+    </section>
+    <section id="bar" class="bar" hidden aria-labelledby="question">
+      <div class="counter">
+        <canvas id="guest-wood" aria-hidden="true"></canvas>
+        <div class="camera">
+          <img id="drink-photo" width="1000" height="1000" alt="">
+          <canvas id="ingredients" width="800" height="800" aria-hidden="true"></canvas>
+          <canvas id="motion" width="800" height="800" aria-hidden="true"></canvas>
+          <div id="coffee-steam" class="vapour" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>
+
+      </div>
+      <div class="paper">
+        <div class="paper-head"><span class="brand">Kávézószimulátor</span><div class="head-links"><span id="role-label"></span><button id="back" class="back" type="button">Vissza</button></div></div>
+        <div class="mast"><div><h1 id="question" tabindex="-1"></h1></div><img class="menu-photo" src="assets/kinalat-fa.webp" width="600" height="400" alt="Cortado bordázott pohárban, cappuccino kék csészében és espresso-tonik a tölgyfa pulton." loading="lazy"></div>
+        <div id="choices"></div>
+        <p id="save-error" class="error" role="alert" hidden></p>
+        <button type="button" class="primary" id="next">Tovább</button>
+      </div>
+    </section>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <div class="guide-head"><span class="brand">Kávézószimulátor</span><form method="dialog"><button class="back" type="submit" autofocus>Bezárás</button></form></div>
+      <h2 id="guide-title">Itallap</h2>
+      <div class="guide-jumps"><a href="#guide-drinks">Kávék</a><a href="#guide-extras">Extrák</a><a href="itallap/nyomtathato.pdf?v=kavebab3" target="_blank" rel="noopener">A4-es PDF</a><a href="itallap/mobil.pdf?v=kavebab3" target="_blank" rel="noopener">Mobilos PDF</a></div>
+      <div id="guide-body"></div>
+    </dialog>
+    <p class="visually-hidden" id="announcement" role="status" aria-live="polite"></p>
+    <noscript><p class="no-script">A rendelőlaphoz engedélyezd a JavaScriptet. <a href="itallap/mobil.pdf?v=kavebab3">Az itallap megnyitása</a></p></noscript>
+  </main>
+  <script type="module">
+import { roles, categoryNames, drinks, menuExtras, fieldNames, sugarTypes, fields, sweetLine } from 'https://matebudai-hue.github.io/kaveszimulator/catalog.js?v=kavebab3';
+import { Counter } from 'https://matebudai-hue.github.io/kaveszimulator/counter.js?v=terem1';
+
+const byId = id => document.getElementById(id);
+const home = byId('home');
+const bar = byId('bar');
+const choices = byId('choices');
+const next = byId('next');
+const question = byId('question');
+const error = byId('save-error');
+const guide = byId('guide');
+const counter = new Counter();
+const visit = crypto.randomUUID();
+const orderTitles = ['Így kérem a kávém', 'Ezt készítem a vendégnek', 'Ezt adnám a vendégnek'];
+const receiptTitles = ['Ezt kértem', 'Ezt adtam', 'Ezt adtam volna'];
+
+let session = null;
+let step = 'drink';
+let depth = 0;
+let finished = false;
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
+}
+
+function button(label, attr, value, selected, className = 'opt', key = '') {
+  return '<button type="button" class="'+className+'" data-'+attr+'="'+escapeHtml(value)+'"'
+    +(key ? ' data-key="'+key+'"' : '')+' aria-pressed="'+selected+'">'+escapeHtml(label)+'</button>';
+}
+
+function group(legend, buttons) {
+  return '<fieldset><legend>'+escapeHtml(legend)+'</legend><div class="opts">'+buttons.join('')+'</div></fieldset>';
+}
+
+function ingredientGroup(key, options, legend = fieldNames[key]) {
+  const order = session.order;
+  return group(legend, options.map(value => button(value, 'value', value, order[key]===value, 'opt', key)));
+}
+
+// Resolve dependent defaults in catalog order (milk before temperature, serving before lid).
+function completeOrder(selection) {
+  const order = {drink:selection.drink};
+  for (const key of Object.keys(fieldNames)) {
+    if (key === 'drink') continue;
+    const options = fields(order)[key];
+    if (options) order[key] = options.includes(selection[key]) ? selection[key] : options[0];
+  }
+  return order;
+}
+
+function orderOptions(order) {
+  const controls = Object.entries(fields(order))
+    .filter(([key]) => key !== 'drink')
+    .map(([key, values]) => ingredientGroup(key, values));
+  return '<section class="menu-foot"><h2>'+orderTitles[session.role]+'</h2><div class="guest-options">'+controls.join('')+'</div></section>';
+}
+
+function orderMenu() {
+  const groups = categoryNames.map((name, categoryIndex) => {
+    const coffees = Object.entries(drinks)
+      .filter(([, drink]) => drink.category === categoryIndex)
+      .map(([id, drink]) => button(drink.name, 'value', id, session.order.drink === id, 'menu-name', 'drink'));
+    return '<section><h2>'+escapeHtml(name)+'</h2><div class="menu-names">'+coffees.join('')+'</div></section>';
+  });
+  const list = '<div class="menu-columns">'+groups.join('')+'</div>';
+  return session.order.drink ? list + orderOptions(session.order) : list;
+}
+
+function openGuide(section) {
+  if (!byId('guide-body').hasChildNodes()) {
+    const groups = categoryNames.map((name,index) => {
+      const entries = Object.values(drinks).filter(d => d.category === index)
+        .map(d => '<dt>'+escapeHtml(d.name)+'</dt><dd>'+escapeHtml(d.description)+'</dd>');
+      return '<h3>'+escapeHtml(name)+'</h3><dl>'+entries.join('')+'</dl>';
+    });
+    const extras = menuExtras.map(([name,desc]) => '<dt>'+escapeHtml(name)+'</dt><dd>'+escapeHtml(desc)+'</dd>');
+    byId('guide-body').innerHTML = '<div id="guide-drinks">'+groups.join('')+'</div><div id="guide-extras"><h3>Extrák</h3><dl>'+extras.join('')+'</dl></div>';
+  }
+  guide.showModal();
+  guide.scrollTop = section === 'extras' ? byId('guide-extras').offsetTop - guide.querySelector('.guide-head').offsetHeight - 8 : 0;
+}
+
+guide.querySelector('.guide-jumps').addEventListener('click', e => {
+  const link = e.target.closest('a[href^="#"]');
+  if (!link) return;
+  e.preventDefault();
+  guide.querySelector(link.hash)?.scrollIntoView({block:'start'});
+});
+guide.addEventListener('click', event => { if (event.target === guide) {
+  const r = guide.getBoundingClientRect();
+  if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) guide.close();
+} });
+
+function detailBlock(order) {
+  const items = Object.entries(fieldNames).filter(([key]) => key !== 'drink' && Object.hasOwn(order,key)).map(([key,label]) => {
+    let value = order[key];
+    if (key==='qty') value = parseInt(value,10)+' kocka';
+    return '<div><dt>'+escapeHtml(label)+'</dt><dd>'+escapeHtml(value)+'</dd></div>';
+  });
+  return '<section class="detail" aria-label="A rendelés részletei"><dl>'+items.join('')+'</dl></section>';
+}
+
+function showHome(focus = true) {
+  if (guide.open) guide.close();
+  session = null;
+  finished = false;
+  depth = 0;
+  step = 'drink';
+  counter.stop();
+  bar.hidden = true;
+  home.hidden = false;
+  byId('announcement').textContent = '';
+  error.hidden = true;
+  window.scrollTo(0,0);
+  if (focus) byId('home-title').focus({preventScroll:true});
+}
+
+function pushStep(id) {
+  step = id;
+  depth++;
+  history.pushState({ visit, id:session.id, step, depth }, location.href);
+}
+
+function newOrder(role) {
+  session = { id:crypto.randomUUID(), role, order:{} };
+  finished = false;
+  depth = 0;
+  home.hidden = true;
+  bar.hidden = false;
+  byId('announcement').textContent = '';
+  error.hidden = true;
+  pushStep(role === 0 ? 'drink' : 'brief');
+  showStep(true);
+  // These are reused by the two drop animations; warm the small textures before the sugar question.
+  counter.texture('pult');
+  counter.texture('cukor');
+  counter.texture('barna-cukor');
+}
+
+function showStep(focus = false, effect = '') {
+  const order = session.order;
+  const role = roles[session.role];
+  const briefing = step === 'brief';
+  bar.classList.toggle('guest', !briefing);
+  bar.dataset.view = briefing ? 'brief' : 'drink';
+  bar.dataset.preview = String(Boolean(order.drink));
+  question.textContent = briefing ? (session.role === 1 ? 'A pultnál' : 'A beszélgetés') : 'Itallap';
+  byId('role-label').textContent = role.action;
+  byId('back').hidden = false;
+  byId('back').textContent = depth===1 ? 'Szerepek' : 'Vissza';
+  error.hidden = true;
+  if (briefing) {
+    const instructions = session.role===1
+      ? 'Beszélgess a vendéggel. Ha jól jön, ott a kezed ügyében a nyomtatott itallap.'
+      : 'Hallgasd meg a beszélgetést. Ugyanazt az itallapot használhatod, amit a barista.';
+    const action = session.role===1 ? 'A beszélgetés végén állítsd össze, mit adnál a vendégnek.' : 'Utána önállóan állítsd össze, milyen kávét adnál a hallottak alapján.';
+    choices.innerHTML = '<p class="brief-copy">'+instructions+'</p><button class="guide-trigger" type="button" data-guide>Megnyitom az itallapot</button><a class="pdf-link" href="itallap/nyomtathato.pdf?v=kavebab3" target="_blank" rel="noopener">Nyomtatható itallap (A4)</a><p class="brief-after">'+action+'</p>';
+  } else {
+    choices.innerHTML = orderMenu();
+  }
+  next.textContent = briefing ? 'Kávé összeállítása' : ['Rendelés rögzítése', 'Ezt adom', 'Ezt adnám'][session.role];
+  next.disabled = !briefing && !order.drink;
+  if (!briefing && order.drink) counter.update(order, effect);
+  else counter.stop();
+  if (focus) {
+    window.scrollTo(0,0);
+    question.focus({preventScroll:true});
+  }
+}
+
+function showReceipt(focus) {
+  finished = true;
+  bar.dataset.view = 'receipt';
+  const order = session.order;
+  byId('back').hidden = true;
+  question.textContent = receiptTitles[session.role];
+  const name = drinks[order.drink].name;
+  choices.innerHTML = '<h2 class="served">'+escapeHtml(name)+'</h2>'+detailBlock(order);
+  counter.update(order);
+  counter.serve();
+  next.textContent = 'Vissza a szerepekhez';
+  next.disabled = false;
+  window.scrollTo(0,0);
+  if (focus) question.focus({preventScroll:true});
+}
+
+function saveOrder() {
+  const available = fields(session.order);
+  if (!Object.entries(available).every(([key,values])=>values.includes(session.order[key]))) return;
+  const submission = {
+    role:roles[session.role].id,
+    order:{...session.order},
+    createdAt:new Date().toISOString()
+  };
+  try {
+    localStorage.setItem('kavezoszimulator.order.'+session.id, JSON.stringify(submission));
+  } catch {
+    error.textContent = 'A böngésző nem tudta menteni a rendelést. A választásaid itt vannak, próbáld újra.';
+    error.hidden = false;
+    return;
+  }
+  history.replaceState({ visit, id:session.id, step:'receipt', depth }, location.href);
+  showReceipt(true);
+}
+
+home.addEventListener('click', event => {
+  const btn = event.target.closest('button[data-role]');
+  if (btn) newOrder(Number(btn.dataset.role));
+});
+const art = byId('poster-art');
+function fallbackPoster() { art.parentElement.classList.add('fallback'); }
+art.addEventListener('error', fallbackPoster);
+if (art.complete && !art.naturalWidth) fallbackPoster();
+
+choices.addEventListener('click', event => {
+  const btn = event.target.closest('button');
+  if (!btn || finished || !session) return;
+  const data = btn.dataset;
+  if (data.guide !== undefined) { openGuide('all'); return; }
+  const order = session.order;
+  const allowed = fields(order);
+  let effect = '';
+  if (data.key && allowed[data.key]?.includes(data.value)) {
+    const {key,value} = data;
+    order[key] = value;
+    if (key==='sweet' && sugarTypes.includes(value)) {
+      if (!order.qty) order.qty='1 adag';
+      effect='sugar';
+    } else if (key==='milk' && value!=='Tej nélkül') effect='milk';
+    else if (key==='sweet' && value==='Méz') effect='honey';
+    else if (key==='syrup' && value!=='Szirup nélkül') effect='syrup';
+    else if ((key==='ice' && value==='Jéggel') || (key==='sweet' && value==='Pötyi')) effect='ripple';
+    else effect='reset';
+  } else return;
+  session.order = completeOrder(order);
+  if (effect==='reset') { counter.stop(); effect=''; }
+  showStep(false, effect);
+  // Keep keyboard and screen-reader focus on the same option after dependent controls change.
+  const key = Array.from(choices.querySelectorAll('button')).find(other =>
+    Object.keys(data).every(name=>other.dataset[name]===data[name]));
+  key?.focus({preventScroll:true});
+  if (effect==='sugar') byId('announcement').textContent = sweetLine(session.order);
+});
+
+byId('back').addEventListener('click', () => history.back());
+next.addEventListener('click', () => {
+  if (!session || next.disabled) return;
+  if (finished) {
+    next.disabled = true;
+    history.go(-depth);
+    return;
+  }
+  if (step === 'brief') { pushStep('drink'); showStep(true); return; }
+  saveOrder();
+});
+
+window.addEventListener('popstate', event => {
+  const state = event.state;
+  if (!session || state?.visit!==visit || state.id!==session.id || finished) {
+    showHome();
+    history.replaceState({visit,depth:0}, location.href);
+    return;
+  }
+  step = state.step === 'brief' && session.role !== 0 ? 'brief' : 'drink';
+  depth = state.depth;
+  showStep(true);
+});
+
+history.replaceState({visit,depth:0}, location.href);
+showHome(false);
+
+</script>
+</body>
+</html>
